@@ -15,6 +15,7 @@ export default defineConfig({
       'tests/openrouter-error-wrapping.test.ts',
       'tests/openrouter-reasoning-effort.test.ts',
       'tests/pricing.test.ts',
+      'tests/openai-prompt-cache.test.ts',
     ],
   },
 });

@@ -172,6 +172,28 @@ console.log(article.sections[0].heading);
 console.log(article.metadata.wordCount);
 ```
 
+#### OpenAI prompt caching (`cachePrefix`)
+
+Pass the part of the prompt that stays the same across calls as `cachePrefix`, and only the changing part as `prompt`:
+
+```typescript
+const result = await client.createStructuredResponse({
+  cachePrefix: fixedRulesAndContext, // same text on every call
+  prompt: perCallData,               // the part that changes
+  schema,
+  promptCacheKey: 'match-preview-v1', // optional, sent as prompt_cache_key
+});
+```
+
+On OpenAI the request then holds two messages: a `developer` message with the prefix and an explicit cache breakpoint, and a `user` message with the prompt. It sets `prompt_cache_options: { mode: 'explicit' }`. Only the prefix is written to the cache, and later calls read it.
+
+- Prefix under about 1,024 tokens (estimated as characters / 4) on GPT-5.6 and later: the two messages are sent with no breakpoint, still in explicit mode, so the call makes no cache writes.
+- Models before GPT-5.6: the two messages are sent with no breakpoint and no `prompt_cache_options`.
+- Anthropic and OpenRouter clients receive `cachePrefix + "\n\n" + prompt` as one prompt.
+- Without `cachePrefix` the request is the same as before.
+
+`client.lastUsage` reports `cachedTokens` (billed reads) and `cacheWriteTokens` (writes, 0 when none). `cost.cacheWrite` prices writes at 1.25x the input rate for GPT-5.6 and later and at 1.0x for other models. To use the same formula with your own price table, call `computeUsageCost({ model, pricing, promptTokens, completionTokens, cachedTokens, cacheWriteTokens, cacheWriteMultiplier })`.
+
 ### processBatchWithLLM()
 
 Process a batch of items in parallel, automatically chunking into smaller batches.

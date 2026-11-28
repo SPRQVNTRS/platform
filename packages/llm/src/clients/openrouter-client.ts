@@ -9,6 +9,7 @@ import type {
 } from '../types/client-interface';
 import { DEFAULT_SYSTEM_PROMPT } from '../models';
 import { calculateUsageCost } from '../pricing';
+import { joinCachePrefix } from '../utils/prompt-cache';
 import { DebugLogger } from '../utils/debug';
 import {
   generateRequestId,
@@ -479,7 +480,8 @@ export class OpenRouterClient implements LlmClientInterface {
    * @throws Error if the response cannot be parsed or if the model refuses to respond
    */
   async createStructuredResponse<T extends z.ZodType>({
-    prompt,
+    prompt: callerPrompt,
+    cachePrefix,
     schema,
     formatGuidance,
     reasoningEffort,
@@ -499,7 +501,13 @@ export class OpenRouterClient implements LlmClientInterface {
     useWebSearch?: boolean;
     stream?: boolean;
     timeout?: number;
+    cachePrefix?: string;
+    promptCacheKey?: string;
   }): Promise<z.infer<T>> {
+    // No split request shape for this provider: the prefix travels in front of the prompt.
+    // promptCacheKey is OpenAI-only and ignored here.
+    const prompt = joinCachePrefix({ cachePrefix, prompt: callerPrompt });
+
     // Handle deprecated responseInstructions parameter
     const effectiveFormatGuidance =
       responseInstructions ?

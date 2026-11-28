@@ -9,7 +9,7 @@ import type {
   ReasoningEffortLevel,
 } from '../types/client-interface';
 import { DEFAULT_MODELS, WEB_SEARCH_TOOLS, DEFAULT_SYSTEM_PROMPT } from '../models';
-import { calculateUsageCost } from '../pricing';
+import { asSdkParams, buildStructuredRequestBody, toTokenUsage } from './openai-request';
 import { DebugLogger } from '../utils/debug';
 import {
   generateRequestId,
@@ -210,15 +210,15 @@ export class OpenAIClient implements LlmClientInterface {
         }
 
         // Capture usage from response.completed event
-        if (chunk.type === 'response.completed' && 'response' in chunk) {
-          const response = (chunk as any).response;
-          if (response?.usage) {
-            usage = {
-              promptTokens: response.usage.input_tokens,
-              completionTokens: response.usage.output_tokens,
-              totalTokens: response.usage.input_tokens + response.usage.output_tokens,
-            };
-          }
+        if (chunk.type === 'response.completed' && chunk.response.usage) {
+          const tokenUsage = toTokenUsage({ model: this.model, usage: chunk.response.usage });
+          usage = {
+            promptTokens: tokenUsage.promptTokens,
+            completionTokens: tokenUsage.completionTokens,
+            totalTokens: tokenUsage.totalTokens,
+            cachedTokens: tokenUsage.cachedTokens,
+            cacheWriteTokens: tokenUsage.cacheWriteTokens,
+          };
         }
       }
 
@@ -271,6 +271,9 @@ export class OpenAIClient implements LlmClientInterface {
    * @param options.useWebSearch Whether to enable web search for this request (default: false)
    * @param options.stream Whether to use streaming for the generation phase (default: true)
    * @param options.timeout Request timeout in milliseconds (overrides client default)
+   * @param options.cachePrefix Fixed text sent before `prompt` as its own developer message with an
+   *   explicit cache breakpoint (see `buildStructuredRequestBody`). Omit it to send the 3.12 request.
+   * @param options.promptCacheKey Sent as `prompt_cache_key` when set
    * @returns The structured and validated response according to the provided schema
    * @throws Error if the response cannot be parsed or if the model refuses to respond
    */
@@ -285,6 +288,8 @@ export class OpenAIClient implements LlmClientInterface {
     useWebSearch = false,
     stream = true,
     timeout,
+    cachePrefix,
+    promptCacheKey,
   }: {
     prompt: string;
     schema: T;
@@ -296,6 +301,8 @@ export class OpenAIClient implements LlmClientInterface {
     useWebSearch?: boolean;
     stream?: boolean;
     timeout?: number;
+    cachePrefix?: string;
+    promptCacheKey?: string;
   }): Promise<z.infer<T>> {
     // Handle deprecated responseInstructions parameter
     const effectiveFormatGuidance =
@@ -341,6 +348,20 @@ export class OpenAIClient implements LlmClientInterface {
         // Build tools array if web search is enabled
         const tools = useWebSearch ? [WEB_SEARCH_TOOLS.OPENAI] : undefined;
 
+        const requestBody = buildStructuredRequestBody({
+          model: this.model,
+          reasoningEffort,
+          instructions:
+            DEFAULT_SYSTEM_PROMPT +
+            '\n\nRespond with valid data matching the provided schema.' +
+            (effectiveFormatGuidance ? `\n\n${effectiveFormatGuidance}` : ''),
+          prompt,
+          textFormat,
+          tools,
+          cachePrefix,
+          promptCacheKey,
+        });
+
         let parsedOutput: any;
 
         if (stream) {
@@ -350,19 +371,9 @@ export class OpenAIClient implements LlmClientInterface {
           let lastLoggedLength = 0;
 
           // Stream the response with structured output format
-          const streamResponse = client.responses.stream({
-            model: this.model,
-            ...(reasoningEffort && { reasoning: { effort: reasoningEffort } }),
-            instructions:
-              DEFAULT_SYSTEM_PROMPT +
-              '\n\nRespond with valid data matching the provided schema.' +
-              (effectiveFormatGuidance ? `\n\n${effectiveFormatGuidance}` : ''),
-            input: prompt,
-            text: {
-              format: textFormat,
-            },
-            ...(tools && { tools }),
-          });
+          const streamResponse = client.responses.stream(
+            asSdkParams<Parameters<typeof client.responses.stream>[0]>(requestBody),
+          );
 
           for await (const chunk of streamResponse) {
             if (chunk.type === 'response.output_text.delta' && 'delta' in chunk) {
@@ -379,21 +390,8 @@ export class OpenAIClient implements LlmClientInterface {
             }
 
             // Capture usage from response.completed event
-            if (chunk.type === 'response.completed' && 'response' in chunk) {
-              const response = (chunk as any).response;
-              if (response?.usage) {
-                const promptTokens = response.usage.input_tokens ?? 0;
-                const completionTokens = response.usage.output_tokens ?? 0;
-                const cachedTokens: number | undefined = response.usage.input_tokens_details?.cached_tokens ?? undefined;
-                this._lastUsage = {
-                  promptTokens,
-                  completionTokens,
-                  totalTokens: promptTokens + completionTokens,
-                  cachedTokens,
-                  model: this.model,
-                  cost: calculateUsageCost(this.model, promptTokens, completionTokens, cachedTokens),
-                };
-              }
+            if (chunk.type === 'response.completed' && chunk.response.usage) {
+              this._lastUsage = toTokenUsage({ model: this.model, usage: chunk.response.usage });
             }
           }
 
@@ -407,32 +405,12 @@ export class OpenAIClient implements LlmClientInterface {
           }
         } else {
           // Non-streaming path using responses.parse API
-          const response = await client.responses.parse({
-            model: this.model,
-            ...(reasoningEffort && { reasoning: { effort: reasoningEffort } }),
-            instructions:
-              DEFAULT_SYSTEM_PROMPT +
-              '\n\nRespond with valid data matching the provided schema.' +
-              (effectiveFormatGuidance ? `\n\n${effectiveFormatGuidance}` : ''),
-            input: prompt,
-            text: {
-              format: textFormat,
-            },
-            ...(tools && { tools }),
-          });
+          const response = await client.responses.parse(
+            asSdkParams<Parameters<typeof client.responses.parse>[0]>(requestBody),
+          );
 
           if (response.usage) {
-            const promptTokens = response.usage.input_tokens ?? 0;
-            const completionTokens = response.usage.output_tokens ?? 0;
-            const cachedTokens: number | undefined = (response.usage as any).input_tokens_details?.cached_tokens ?? undefined;
-            this._lastUsage = {
-              promptTokens,
-              completionTokens,
-              totalTokens: promptTokens + completionTokens,
-              cachedTokens,
-              model: this.model,
-              cost: calculateUsageCost(this.model, promptTokens, completionTokens, cachedTokens),
-            };
+            this._lastUsage = toTokenUsage({ model: this.model, usage: response.usage });
           }
           this.logger.logUsage(response.usage || {});
           parsedOutput = response.output_parsed;

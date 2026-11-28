@@ -16,8 +16,22 @@ export type { OpenRouterClientConfig } from './src/clients/openrouter-client';
 export type { LlmClientInterface, BaseLlmClientConfig, BatchProcessOptions, StreamChunk, LlmTokenUsage, LlmUsageCost, ReasoningEffortLevel } from './src/types/client-interface';
 
 // Pricing utilities
-export { MODEL_PRICING, calculateUsageCost } from './src/pricing';
-export type { ModelPricing } from './src/pricing';
+export {
+  MODEL_PRICING,
+  calculateUsageCost,
+  calculateModelUsageCost,
+  computeUsageCost,
+  defaultCacheWriteMultiplier,
+} from './src/pricing';
+export type { ModelPricing, UsageCostOptions } from './src/pricing';
+
+// Prompt-cache helpers (OpenAI)
+export {
+  OPENAI_CACHE_WRITE_MULTIPLIER_30M,
+  OPENAI_MIN_CACHEABLE_PREFIX_TOKENS,
+  estimateTokenCount,
+  isGpt56OrLater,
+} from './src/utils/prompt-cache';
 
 // Model types
 export type { ModelConfig, ProviderModelMap, OpenAIModel, AnthropicModel, OpenRouterModel } from './src/model-types';

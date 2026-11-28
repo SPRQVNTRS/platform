@@ -13,7 +13,13 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { calculateUsageCost } from '../src/pricing';
+import {
+  calculateUsageCost,
+  computeUsageCost,
+  calculateModelUsageCost,
+  defaultCacheWriteMultiplier,
+} from '../src/pricing';
+import { isGpt56OrLater } from '../src/utils/prompt-cache';
 import type { ModelConfig } from '../index';
 
 // ── helper ───────────────────────────────────────────────────────────────────
@@ -107,3 +113,112 @@ const _gpt56TerraModelConfig = {
   model: 'gpt-5.6-terra',
 } satisfies ModelConfig<'openai'>;
 void _gpt56TerraModelConfig;
+
+// ── cache writes ─────────────────────────────────────────────────────────────
+
+describe('defaultCacheWriteMultiplier — GPT-5.6 and later pay 1.25x for writes', () => {
+  it.each([
+    'gpt-5.6-luna',
+    'gpt-5.6-sol-pro',
+    'openai/gpt-5.6-terra',
+    'gpt-6-luna',
+    'gpt-6.1-terra',
+    'gpt-6.2-sol',
+    'gpt-6.2-astra',
+  ])('%s → 1.25', (model) => {
+    expect(isGpt56OrLater(model)).toBe(true);
+    expect(defaultCacheWriteMultiplier(model)).toBe(1.25);
+  });
+
+  it.each([
+    'gpt-5.5',
+    'gpt-5.5-pro',
+    'gpt-5.4-mini',
+    'gpt-5-mini',
+    'gpt-5',
+    'gpt-4o',
+    'gpt-4.1-mini',
+    'o3',
+    'gpt-oss-120b',
+    'gpt-chat-latest',
+    'anthropic/claude-sonnet-4.5',
+  ])('%s → 1.0', (model) => {
+    expect(isGpt56OrLater(model)).toBe(false);
+    expect(defaultCacheWriteMultiplier(model)).toBe(1);
+  });
+});
+
+describe('computeUsageCost — writes', () => {
+  const pricing = { inputPerMillion: 2, outputPerMillion: 8, cachedInputPerMillion: 0.2 };
+
+  it('(prompt - cached - writes) * input + cached * cachedInput + writes * writePrice + completion * output', () => {
+    const cost = computeUsageCost({
+      model: 'gpt-5.6-terra',
+      pricing,
+      promptTokens: 1_000_000,
+      completionTokens: 100_000,
+      cachedTokens: 500_000,
+      cacheWriteTokens: 300_000,
+    });
+    expect(cost.input).toBeCloseTo(0.4, 10); // 200k * 2/M
+    expect(cost.cachedInput).toBeCloseTo(0.1, 10); // 500k * 0.2/M
+    expect(cost.cacheWrite).toBeCloseTo(0.75, 10); // 300k * 2.5/M
+    expect(cost.output).toBeCloseTo(0.8, 10); // 100k * 8/M
+    expect(cost.total).toBeCloseTo(2.05, 10);
+  });
+
+  it('an explicit cacheWriteMultiplier wins (12h lifetime = 2.5x)', () => {
+    const cost = computeUsageCost({
+      model: 'gpt-5.6-terra',
+      pricing: { ...pricing, cacheWriteInputPerMillion: 9 },
+      promptTokens: 1_000_000,
+      completionTokens: 0,
+      cacheWriteTokens: 1_000_000,
+      cacheWriteMultiplier: 2.5,
+    });
+    expect(cost.cacheWrite).toBeCloseTo(5, 10);
+    expect(cost.input).toBeCloseTo(0, 10);
+  });
+
+  it('a per-model cacheWriteInputPerMillion wins over the model default', () => {
+    const cost = computeUsageCost({
+      model: 'gpt-5.6-terra',
+      pricing: { ...pricing, cacheWriteInputPerMillion: 9 },
+      promptTokens: 1_000_000,
+      completionTokens: 0,
+      cacheWriteTokens: 1_000_000,
+    });
+    expect(cost.cacheWrite).toBeCloseTo(9, 10);
+  });
+
+  it('older models price writes at the plain input rate', () => {
+    const cost = computeUsageCost({
+      model: 'gpt-5.4',
+      pricing,
+      promptTokens: 1_000_000,
+      completionTokens: 0,
+      cacheWriteTokens: 1_000_000,
+    });
+    expect(cost.cacheWrite).toBeCloseTo(2, 10);
+  });
+
+  it('calculateModelUsageCost uses the table and returns null for unknown models', () => {
+    const cost = calculateModelUsageCost({
+      model: 'gpt-5.6-luna',
+      promptTokens: 1_000_000,
+      completionTokens: 0,
+      cacheWriteTokens: 1_000_000,
+    });
+    expect(cost?.cacheWrite).toBeCloseTo(1.25, 10);
+    expect(calculateModelUsageCost({ model: 'nope', promptTokens: 1, completionTokens: 1 })).toBeNull();
+  });
+
+  it('the positional calculateUsageCost is unchanged (no writes) and reports cacheWrite 0', () => {
+    const cost = calculateUsageCost('gpt-5.6-luna', 1_000_000, 1_000_000, 500_000);
+    expect(cost?.input).toBeCloseTo(0.5, 10);
+    expect(cost?.cachedInput).toBeCloseTo(0.05, 10);
+    expect(cost?.output).toBeCloseTo(6, 10);
+    expect(cost?.cacheWrite).toBe(0);
+    expect(cost?.total).toBeCloseTo(6.55, 10);
+  });
+});

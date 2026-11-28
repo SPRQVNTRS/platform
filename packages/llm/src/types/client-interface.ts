@@ -94,6 +94,10 @@ export interface StreamChunk {
     promptTokens?: number;
     completionTokens?: number;
     totalTokens?: number;
+    /** Billed cache reads (OpenAI only, when reported) */
+    cachedTokens?: number;
+    /** Cache-write tokens (OpenAI only; 0 when the API reports none) */
+    cacheWriteTokens?: number;
   };
 
   /**
@@ -113,7 +117,12 @@ export interface LlmUsageCost {
   output: number;
   /** Cost for cached input tokens (reduced rate) */
   cachedInput: number;
-  /** Total cost: input + cachedInput + output */
+  /**
+   * Cost for cache-write input tokens. Always set by this package since 3.15;
+   * optional so objects built by callers before 3.15 still typecheck.
+   */
+  cacheWrite?: number;
+  /** Total cost: input + cachedInput + cacheWrite + output */
   total: number;
 }
 
@@ -121,10 +130,17 @@ export interface LlmUsageCost {
  * Token usage data from an LLM API call.
  */
 export interface LlmTokenUsage {
+  /** All input tokens, including cached reads and cache writes */
   promptTokens: number;
   completionTokens: number;
   totalTokens: number;
+  /** Billed cache reads. OpenAI: excludes tokens charged as writes. */
   cachedTokens?: number;
+  /**
+   * Cache-write tokens (OpenAI `input_tokens_details.cache_write_tokens`).
+   * The OpenAI client always sets it, 0 when absent. Other clients leave it unset.
+   */
+  cacheWriteTokens?: number;
   /** The model ID used for this call */
   model: string;
   /** Calculated cost breakdown, or null if model not in pricing table */
@@ -196,6 +212,12 @@ export interface LlmClientInterface {
    * @param options.useWebSearch Whether to enable web search for this request (default: false)
    * @param options.stream Whether to use streaming for the generation phase (default: true)
    * @param options.timeout Request timeout in milliseconds (overrides client default)
+   * @param options.cachePrefix Optional fixed text that comes before `prompt` and stays the
+   *   same across calls. OpenAI sends it as its own developer message with an explicit
+   *   cache breakpoint, so later calls read it from the cache. Other providers receive
+   *   `cachePrefix + "\n\n" + prompt` as one prompt.
+   * @param options.promptCacheKey Optional OpenAI `prompt_cache_key` (cache routing and
+   *   separate cache accounting). Ignored by other providers.
    */
   createStructuredResponse<T extends z.ZodType>(options: {
     prompt: string;
@@ -208,6 +230,8 @@ export interface LlmClientInterface {
     useWebSearch?: boolean;
     stream?: boolean;
     timeout?: number;
+    cachePrefix?: string;
+    promptCacheKey?: string;
   }): Promise<z.infer<T>>;
 
   /**

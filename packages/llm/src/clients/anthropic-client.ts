@@ -9,6 +9,7 @@ import type {
 } from '../types/client-interface';
 import { DEFAULT_MODELS, ANTHROPIC_MAX_TOKENS, WEB_SEARCH_TOOLS, DEFAULT_SYSTEM_PROMPT } from '../models';
 import { calculateUsageCost } from '../pricing';
+import { joinCachePrefix } from '../utils/prompt-cache';
 import { OpenAIClient } from './openai-client';
 import type { AnthropicModel } from '../model-types';
 import { DebugLogger } from '../utils/debug';
@@ -359,7 +360,8 @@ export class AnthropicClient implements LlmClientInterface {
    * @throws Error if no OpenAI formatter is configured
    */
   async createStructuredResponse<T extends z.ZodType>({
-    prompt,
+    prompt: callerPrompt,
+    cachePrefix,
     schema,
     formatGuidance,
     reasoningEffort,
@@ -380,7 +382,13 @@ export class AnthropicClient implements LlmClientInterface {
     useWebSearch?: boolean;
     stream?: boolean;
     timeout?: number;
+    cachePrefix?: string;
+    promptCacheKey?: string;
   }): Promise<z.infer<T>> {
+    // No split request shape for this provider: the prefix travels in front of the prompt.
+    // promptCacheKey is OpenAI-only and ignored here.
+    const prompt = joinCachePrefix({ cachePrefix, prompt: callerPrompt });
+
     if (!this.formatterClient) {
       throw new Error(
         'OpenAI formatter not configured. Anthropic does not support structured outputs natively. ' +
