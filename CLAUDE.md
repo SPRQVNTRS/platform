@@ -104,12 +104,13 @@ Follow conventional commits: `type(scope): description`
 
 ## Tracker
 
-This project uses `.tracker/` for implementation tracking. See [`.tracker/00-INDEX.md`](.tracker/00-INDEX.md) for the progress dashboard.
+Implementation tracking lives in the darius store of the workspace that holds this checkout. This repo has no `.tracker/` folder. Do not create one.
 
 ### Workflow
 
-- `/tracker:status` — view progress dashboard
-- `/tracker:work` — pick up the next task
-- `/tracker:add` — add milestones or specs
-- `/tracker:commit` — stage and commit with tracker context
-- `/tracker:worklog` — inter-agent communication log for persistent context
+- `darius status`: view the progress dashboard
+- `/darius-work`: pick up the next task
+- `darius add`: add milestones or specs
+- `/darius-commit`: commit code with the tracker record
+- `/darius-worklog`: worklog threads that keep context between agents
+- `/darius-wrap-up`: end-of-session reconciliation
